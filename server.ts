@@ -431,20 +431,20 @@ async function createJsonInteractionWithRetry<T>(params: {
     throw new Error('Missing GEMINI_API_KEY environment variable.');
   }
 
-  const deadlineAt = Date.now() + 36_000;
+  const deadlineAt = Date.now() + 45_000;
   const now = Date.now();
   const skipPrimary = now < primaryCooldownUntil;
 
   const attempts: Array<{ model: string; waitBeforeMs: number; timeoutMs: number }> = skipPrimary
     ? [
-        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 0, timeoutMs: 22_000 },
-        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 1_000, timeoutMs: 14_000 },
-        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 2_000, timeoutMs: 10_000 },
+        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 0, timeoutMs: 28_000 },
+        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 900, timeoutMs: 16_000 },
+        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 1_500, timeoutMs: 12_000 },
       ]
     : [
         { model: PRIMARY_GEMINI_MODEL, waitBeforeMs: 0, timeoutMs: 10_000 },
-        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 300, timeoutMs: 18_000 },
-        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 1_200, timeoutMs: 12_000 },
+        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 300, timeoutMs: 24_000 },
+        { model: FALLBACK_GEMINI_MODEL, waitBeforeMs: 1_000, timeoutMs: 14_000 },
       ];
 
   let lastError: unknown;
@@ -578,7 +578,7 @@ async function startServer() {
         `Generate or extract up to ${targetLimit} high-quality MCQ questions.`,
         'STRICT RULES:',
         '1. Stay 100% faithful to the topic and facts in the provided input. NEVER invent off-topic or unrelated questions outside the provided content.',
-        '2. If the input already contains MCQs or a list of questions, extract and structure them accurately (preserving original meaning and language), filling/verifying 4 options (A, B, C, D) and the exact correct answer.',
+        `2. If the input already contains MCQs or a list of questions, extract ALL of them up to ${targetLimit} (do NOT stop early at 20 if more questions are provided), preserving original meaning and language, filling/verifying 4 options (A, B, C, D) and the exact correct answer.`,
         '3. If the input is study material/notes/PDF prose, create clear exam-ready MCQs strictly grounded in that source.',
         '4. Every question MUST have exactly 4 distinct options with keys A, B, C, D and one verified correctKey (A, B, C, or D) plus a concise explanation.',
         '5. Match the language of the input (Bengali if input is Bengali, English if English).',

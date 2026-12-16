@@ -23,12 +23,15 @@ import {
   GoogleFormSummary,
   syncQuizQuestionsToExistingForm,
 } from '../lib/googleFormsApi';
-import { StoredQuiz } from '../types/quiz';
+import { parseFormattedMcqText } from '../lib/mcqParser';
+import { QuizQuestion, StoredQuiz } from '../types/quiz';
 import { ConfirmDialog } from './ConfirmDialog';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface GoogleFormsStudioProps {
+  quizzes: StoredQuiz[];
   quizToExport: StoredQuiz | null;
+  onSelectQuizToExport: (quiz: StoredQuiz | null) => void;
   user: User | null;
   token: string | null;
   isCheckingAuth: boolean;
@@ -44,7 +47,9 @@ interface GoogleFormsStudioProps {
 const STORAGE_KEY_PREFIX = 'cf_quiz_google_forms_v1_';
 
 export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
+  quizzes,
   quizToExport,
+  onSelectQuizToExport,
   user,
   token,
   isCheckingAuth,
@@ -56,36 +61,103 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
   onAuthExpired,
   onCreateQuiz,
 }) => {
-  const [formTitle, setFormTitle] = useState(
-    quizToExport
-      ? `${quizToExport.title} (${toBanglaDigits(quizToExport.questions.length)}টি MCQ)`
-      : ''
+  const [sourceMode, setSourceMode] = useState<'saved' | 'paste'>('saved');
+  const [selectedQuizIds, setSelectedQuizIds] = useState<string[]>(() =>
+    quizToExport ? [quizToExport.id] : quizzes[0] ? [quizzes[0].id] : []
   );
-  const [formDescription, setFormDescription] = useState(
-    quizToExport
-      ? quizToExport.description ||
-        `বিষয়: ${quizToExport.subject} · মোট প্রশ্ন: ${toBanglaDigits(
-          quizToExport.questions.length
-        )}টি।`
-      : ''
-  );
+  const [pastedMcqText, setPastedMcqText] = useState('');
 
   useEffect(() => {
-    if (!quizToExport) {
-      setFormTitle('');
-      setFormDescription('');
-      return;
+    if (quizToExport) {
+      setSelectedQuizIds((prev) =>
+        prev.includes(quizToExport.id) ? prev : [quizToExport.id]
+      );
     }
-    setFormTitle(
-      `${quizToExport.title} (${toBanglaDigits(quizToExport.questions.length)}টি MCQ)`
-    );
-    setFormDescription(
-      quizToExport.description ||
-        `বিষয়: ${quizToExport.subject} · মোট প্রশ্ন: ${toBanglaDigits(
-          quizToExport.questions.length
-        )}টি।`
-    );
   }, [quizToExport]);
+
+  useEffect(() => {
+    setSelectedQuizIds((prev) => {
+      const validIds = prev.filter((id) => quizzes.some((q) => q.id === id));
+      if (validIds.length > 0) return validIds;
+      if (quizToExport && quizzes.some((q) => q.id === quizToExport.id)) {
+        return [quizToExport.id];
+      }
+      return quizzes[0] ? [quizzes[0].id] : [];
+    });
+  }, [quizzes, quizToExport]);
+
+  const selectedQuizzes = useMemo(
+    () => quizzes.filter((q) => selectedQuizIds.includes(q.id)),
+    [quizzes, selectedQuizIds]
+  );
+
+  const parsedPasted = useMemo(
+    () => parseFormattedMcqText(pastedMcqText),
+    [pastedMcqText]
+  );
+
+  const activeQuestions: QuizQuestion[] = useMemo(() => {
+    if (sourceMode === 'paste') {
+      return parsedPasted.questions;
+    }
+    const merged: QuizQuestion[] = [];
+    for (const qz of selectedQuizzes) {
+      for (const item of qz.questions) {
+        merged.push({ ...item, id: merged.length + 1 });
+      }
+    }
+    return merged;
+  }, [sourceMode, parsedPasted.questions, selectedQuizzes]);
+
+  const activeSourceTitle = useMemo(() => {
+    if (sourceMode === 'paste') {
+      return parsedPasted.questions.length > 0
+        ? `অনলাইন MCQ পরীক্ষা (${toBanglaDigits(parsedPasted.questions.length)}টি প্রশ্ন)`
+        : 'নতুন MCQ কুইজ';
+    }
+    if (selectedQuizzes.length === 1) {
+      return `${selectedQuizzes[0].title} (${toBanglaDigits(
+        activeQuestions.length
+      )}টি MCQ)`;
+    }
+    if (selectedQuizzes.length > 1) {
+      return `সমন্বিত কুইজ পরীক্ষা (${toBanglaDigits(
+        selectedQuizzes.length
+      )}টি কুইজ · ${toBanglaDigits(activeQuestions.length)}টি MCQ)`;
+    }
+    return '';
+  }, [sourceMode, parsedPasted.questions.length, selectedQuizzes, activeQuestions.length]);
+
+  const activeSourceDescription = useMemo(() => {
+    if (sourceMode === 'paste') {
+      return parsedPasted.questions.length > 0
+        ? `মোট প্রশ্ন: ${toBanglaDigits(parsedPasted.questions.length)}টি। প্রতিটি প্রশ্নের উত্তর সাবমিট করার পর স্কোর দেখা যাবে।`
+        : '';
+    }
+    if (selectedQuizzes.length === 1) {
+      const q = selectedQuizzes[0];
+      return (
+        q.description ||
+        `বিষয়: ${q.subject} · মোট প্রশ্ন: ${toBanglaDigits(
+          activeQuestions.length
+        )}টি।`
+      );
+    }
+    if (selectedQuizzes.length > 1) {
+      return `অন্তর্ভুক্ত কুইজ: ${selectedQuizzes
+        .map((q) => q.title)
+        .join(', ')} · মোট প্রশ্ন: ${toBanglaDigits(activeQuestions.length)}টি।`;
+    }
+    return '';
+  }, [sourceMode, parsedPasted.questions.length, selectedQuizzes, activeQuestions.length]);
+
+  const [formTitle, setFormTitle] = useState(activeSourceTitle);
+  const [formDescription, setFormDescription] = useState(activeSourceDescription);
+
+  useEffect(() => {
+    setFormTitle(activeSourceTitle);
+    setFormDescription(activeSourceDescription);
+  }, [activeSourceTitle, activeSourceDescription]);
 
   const [pointsPerQuestion, setPointsPerQuestion] = useState<number>(1);
   const [includeStudentFields, setIncludeStudentFields] = useState(true);
@@ -199,8 +271,12 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
       onAuthExpired();
       return;
     }
-    if (!quizToExport || quizToExport.questions.length === 0) {
-      setCreateError('Google Form তৈরি করতে প্রথমে একটি কুইজ তৈরি বা নির্বাচন করুন।');
+    if (activeQuestions.length === 0) {
+      setCreateError(
+        sourceMode === 'paste'
+          ? 'ফর্ম তৈরি করতে উপরের বক্সে সঠিক ফরম্যাটে MCQ প্রশ্ন পেস্ট করুন।'
+          : 'Google Form তৈরি করতে প্রথমে কমপক্ষে একটি কুইজ নির্বাচন বা তৈরি করুন।'
+      );
       return;
     }
 
@@ -210,13 +286,13 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
 
     try {
       const created = await createGradedQuizForm(token, {
-        title: formTitle.trim() || quizToExport.title,
+        title: formTitle.trim() || activeSourceTitle || 'MCQ Quiz',
         description: formDescription.trim(),
         pointsPerQuestion,
         includeStudentIdentityFields: includeStudentFields,
         shuffleOptions,
         includeOptionLetters,
-        questions: quizToExport.questions,
+        questions: activeQuestions,
       });
 
       const next = [created, ...savedForms.filter((f) => f.formId !== created.formId)];
@@ -224,7 +300,7 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
       setSelectedFormId(created.formId);
       setCreateSuccessMsg(
         `অটো-গ্রেডেড Google Form কুইজ (${toBanglaDigits(
-          quizToExport.questions.length
+          activeQuestions.length
         )}টি প্রশ্ন) সফলভাবে তৈরি হয়েছে!`
       );
     } catch (err) {
@@ -273,7 +349,7 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
   };
 
   const handleConfirmSyncExistingForm = async () => {
-    if (!token || !activeForm || !quizToExport) return;
+    if (!token || !activeForm || activeQuestions.length === 0) return;
     setConfirmSyncOpen(false);
     setIsSyncing(true);
     setCreateError(null);
@@ -284,13 +360,13 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
         token,
         activeForm.formId,
         {
-          title: formTitle.trim() || quizToExport.title,
+          title: formTitle.trim() || activeSourceTitle || activeForm.title,
           description: formDescription.trim(),
           pointsPerQuestion,
           includeStudentIdentityFields: includeStudentFields,
           shuffleOptions,
           includeOptionLetters,
-          questions: quizToExport.questions,
+          questions: activeQuestions,
         }
       );
 
@@ -300,7 +376,7 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
       persistForms(next);
       setCreateSuccessMsg(
         `বিদ্যমান Google Form-টি ${toBanglaDigits(
-          quizToExport.questions.length
+          activeQuestions.length
         )}টি প্রশ্নসহ আপডেট করা হয়েছে।`
       );
       await fetchResponsesForForm(updated.formId);
@@ -386,7 +462,13 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
           <GoogleSignInButton
             onClick={onSignIn}
             disabled={isSigningIn}
-            label={isSigningIn ? 'Signing in...' : 'Sign in with Google'}
+            label={
+              isSigningIn
+                ? 'সংযুক্ত হচ্ছে...'
+                : user
+                ? 'Google Forms অনুমতি দিন'
+                : 'Sign in with Google'
+            }
           />
           <span className="text-xs text-slate-500">
             শুধুমাত্র আপনার অনুমতিসাপেক্ষে Google Forms তৈরি ও রেসপন্স দেখা হবে।
@@ -421,11 +503,11 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
             </div>
             <div className="text-xs text-slate-500">
               {user?.email}
-              {quizToExport
-                ? ` · নির্বাচিত কুইজ: ${quizToExport.title} (${toBanglaDigits(
-                    quizToExport.questions.length
-                  )}টি প্রশ্ন)`
-                : ' · এখনো কোনো কুইজ নির্বাচিত নয়'}
+              {activeQuestions.length > 0
+                ? ` · কনভার্টের জন্য প্রস্তুত: ${toBanglaDigits(
+                    activeQuestions.length
+                  )}টি প্রশ্ন`
+                : ' · এখনো কোনো প্রশ্ন নির্বাচিত নয়'}
             </div>
           </div>
         </div>
@@ -448,26 +530,157 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
               নতুন Google Forms কুইজ তৈরি
             </h2>
           </div>
-          {!quizToExport ? (
-            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/60 p-4 text-xs leading-relaxed text-slate-600 space-y-3">
-              <p>
-                Google Form তৈরি করার জন্য প্রথমে আপনার একটি AI কুইজ তৈরি বা
-                ড্যাশবোর্ড থেকে নির্বাচন করুন।
-              </p>
-              <button
-                type="button"
-                onClick={onCreateQuiz}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700"
-              >
-                <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>AI কুইজ তৈরি করুন</span>
-              </button>
+
+          {/* Source Mode Switcher */}
+          <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setSourceMode('saved')}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                sourceMode === 'saved'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              সংরক্ষিত কুইজ ({toBanglaDigits(quizzes.length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSourceMode('paste')}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                sourceMode === 'paste'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              সরাসরি MCQ পেস্ট (যত খুশি)
+            </button>
+          </div>
+
+          {sourceMode === 'saved' && (
+            <div className="mt-4 space-y-2.5">
+              {quizzes.length === 0 ? (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 text-xs leading-relaxed text-slate-600 space-y-3">
+                  <p>
+                    এখনো কোনো AI কুইজ সংরক্ষিত নেই। আপনি চাইলে &ldquo;সরাসরি MCQ পেস্ট&rdquo;
+                    ট্যাবে যত খুশি প্রশ্ন পেস্ট করে ফর্ম বানাতে পারেন অথবা AI কুইজ তৈরি করতে পারেন।
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onCreateQuiz}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700"
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>AI কুইজ তৈরি করুন</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      কুইজ বাছাই বা মার্জ করুন (১ বা একাধিক):
+                    </span>
+                    {quizzes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedQuizIds.length === quizzes.length) {
+                            setSelectedQuizIds(quizzes[0] ? [quizzes[0].id] : []);
+                          } else {
+                            setSelectedQuizIds(quizzes.map((q) => q.id));
+                          }
+                        }}
+                        className="font-semibold text-sky-700 hover:text-sky-900"
+                      >
+                        {selectedQuizIds.length === quizzes.length
+                          ? 'একটি রাখুন'
+                          : 'সবগুলো নির্বাচন'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                    {quizzes.map((q) => {
+                      const checked = selectedQuizIds.includes(q.id);
+                      return (
+                        <label
+                          key={q.id}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                            checked
+                              ? 'border-sky-500 bg-sky-50/70 text-slate-900'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedQuizIds((prev) => [...prev, q.id]);
+                                  onSelectQuizToExport(q);
+                                } else {
+                                  const next = selectedQuizIds.filter((id) => id !== q.id);
+                                  setSelectedQuizIds(next);
+                                  if (next.length === 1) {
+                                    const found = quizzes.find((item) => item.id === next[0]) || null;
+                                    onSelectQuizToExport(found);
+                                  }
+                                }
+                              }}
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-600 shrink-0"
+                            />
+                            <span className="truncate font-medium">{q.title}</span>
+                          </div>
+                          <span className="font-mono-num text-[11px] font-semibold text-slate-500 shrink-0">
+                            {toBanglaDigits(q.questions.length)}টি
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
-          ) : (
+          )}
+
+          {sourceMode === 'paste' && (
+            <div className="mt-4 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label htmlFor="gf-paste-mcqs" className="font-semibold text-slate-700">
+                  আপনার MCQ প্রশ্নগুলো পেস্ট করুন (যতগুলো ইচ্ছা):
+                </label>
+                <span className="font-mono-num font-bold text-sky-700">
+                  শনাক্ত: {toBanglaDigits(parsedPasted.questions.length)}টি
+                </span>
+              </div>
+              <textarea
+                id="gf-paste-mcqs"
+                rows={7}
+                value={pastedMcqText}
+                onChange={(e) => setPastedMcqText(e.target.value)}
+                placeholder={`উদাহরণ (যত খুশি প্রশ্ন দিতে পারেন):\nপ্রশ্ন 1. কম্পিউটারের মস্তিষ্ক কোনটি?\nA. RAM\nB. CPU *\nC. ROM\nD. Hard Disk\nউত্তর: B`}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:outline-none"
+              />
+              <p className="text-[11px] text-slate-500">
+                সঠিক উত্তর চিহ্নিত করতে অপশনের শেষে <code>*</code> অথবা পরের লাইনে{' '}
+                <code>উত্তর: B</code> / <code>Answer: B</code> লিখুন।
+                {parsedPasted.questions.length > 0 && (
+                  <>
+                    {' '}
+                    ({toBanglaDigits(parsedPasted.explicitAnswerCount)}টির উত্তর
+                    চিহ্নিত হয়েছে)
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+
+          {activeQuestions.length > 0 && (
           <>
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            নির্বাচিত কুইজের {toBanglaDigits(quizToExport.questions.length)}টি প্রশ্ন,
-            সঠিক উত্তর এবং ব্যাখ্যাসহ অটো-গ্রেডেড Google Form তৈরি হবে।
+          <p className="mt-3 text-xs leading-relaxed text-slate-500">
+            মোট <strong className="text-slate-800">{toBanglaDigits(activeQuestions.length)}টি</strong>{' '}
+            প্রশ্ন, সঠিক উত্তর ও ব্যাখ্যাসহ অটো-গ্রেডেড Google Form তৈরি হবে (২০টির কোনো সীমা নেই)।
           </p>
 
           <form onSubmit={handleCreateGoogleForm} className="mt-5 space-y-4">
@@ -751,7 +964,7 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </a>
 
-                      {quizToExport && (
+                      {activeQuestions.length > 0 && (
                         <button
                           type="button"
                           disabled={isSyncing}
@@ -763,7 +976,7 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
                             aria-hidden="true"
                           />
                           <span>
-                            {toBanglaDigits(quizToExport.questions.length)}টি প্রশ্ন সিঙ্ক করুন
+                            {toBanglaDigits(activeQuestions.length)}টি প্রশ্ন সিঙ্ক করুন
                           </span>
                         </button>
                       )}
@@ -907,11 +1120,11 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
       </div>
 
       <ConfirmDialog
-        open={confirmSyncOpen && Boolean(quizToExport)}
+        open={confirmSyncOpen && activeQuestions.length > 0}
         title="বিদ্যমান Google Form আপডেট করবেন?"
-        description={`"${activeForm?.title || ''}" ফর্মটির বর্তমান সব প্রশ্ন মুছে "${
-          quizToExport?.title || ''
-        }"-এর ${toBanglaDigits(quizToExport?.questions.length ?? 0)}টি প্রশ্ন সেট করা হবে।`}
+        description={`"${activeForm?.title || ''}" ফর্মটির বর্তমান সব প্রশ্ন মুছে ${toBanglaDigits(
+          activeQuestions.length
+        )}টি প্রশ্ন সেট করা হবে।`}
         confirmLabel="হ্যাঁ, আপডেট করুন"
         onConfirm={handleConfirmSyncExistingForm}
         onCancel={() => setConfirmSyncOpen(false)}

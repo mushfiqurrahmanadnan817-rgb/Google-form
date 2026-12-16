@@ -18,6 +18,8 @@ import {
 } from './lib/firestoreService';
 import {
   clearAccessToken,
+  connectGoogleFormsWorkspace,
+  formatGoogleAuthError,
   googleSignIn,
   initAuth,
   logout,
@@ -50,6 +52,8 @@ export default function App() {
   const [workspaceToken, setWorkspaceToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [isConnectingWorkspace, setIsConnectingWorkspace] = useState(false);
+  const [workspaceAuthNotice, setWorkspaceAuthNotice] = useState<string | null>(null);
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [justExpiredNotice, setJustExpiredNotice] = useState(false);
@@ -66,11 +70,15 @@ export default function App() {
       setUserProfile(profile);
       setJustExpiredNotice(justExpired);
 
-      const [quizzes, attempts, payments] = await Promise.all([
+      const [quizzesRes, attemptsRes, paymentsRes] = await Promise.allSettled([
         getUserQuizzes(firebaseUser.uid),
         getUserAttempts(firebaseUser.uid),
         getUserPaymentRequests(firebaseUser.uid),
       ]);
+      const quizzes = quizzesRes.status === 'fulfilled' ? quizzesRes.value : [];
+      const attempts = attemptsRes.status === 'fulfilled' ? attemptsRes.value : [];
+      const payments = paymentsRes.status === 'fulfilled' ? paymentsRes.value : [];
+
       setCloudQuizzes(quizzes);
       setCloudAttempts(attempts);
       setPaymentRequests(payments);
@@ -118,6 +126,7 @@ export default function App() {
         setPaymentRequests([]);
         setSelectedQuiz(null);
         setQuizToExport(null);
+        setWorkspaceAuthNotice(null);
       }
     });
     return unsubscribe;
@@ -134,17 +143,33 @@ export default function App() {
     try {
       const result = await googleSignIn();
       setUser(result.user);
-      setWorkspaceToken(result.accessToken);
+      if (result.accessToken) {
+        setWorkspaceToken(result.accessToken);
+      }
       await loadUserCloudData(result.user);
     } catch (err) {
-      console.error('Login failed:', err);
-      setAuthNotice(
-        'Google সাইন-ইন বাতিল হয়েছে বা পপ-আপ ব্লক করা আছে। অনুগ্রহ করে পপ-আপ অনুমতি দিয়ে আবার চেষ্টা করুন।'
-      );
+      setAuthNotice(formatGoogleAuthError(err));
     } finally {
       setIsLoggingIn(false);
     }
   }, [loadUserCloudData]);
+
+  const handleConnectWorkspace = useCallback(async () => {
+    setIsConnectingWorkspace(true);
+    setWorkspaceAuthNotice(null);
+    try {
+      const result = await connectGoogleFormsWorkspace(user?.email);
+      setUser(result.user);
+      setWorkspaceToken(result.accessToken);
+    } catch (err) {
+      const baseMsg = formatGoogleAuthError(err);
+      setWorkspaceAuthNotice(
+        `${baseMsg} (নোট: Google Forms সংযুক্তি টেস্টিং মোডে থাকলে শুধুমাত্র অনুমোদিত টেস্ট ইউজার ইমেইল থেকেই এটি ব্যবহার করা যাবে।)`
+      );
+    } finally {
+      setIsConnectingWorkspace(false);
+    }
+  }, [user?.email]);
 
   const handleSignOut = useCallback(async () => {
     await logout();
@@ -156,14 +181,15 @@ export default function App() {
     setPaymentRequests([]);
     setSelectedQuiz(null);
     setQuizToExport(null);
+    setWorkspaceAuthNotice(null);
     setActiveTab('generator');
   }, []);
 
   const handleWorkspaceAuthExpired = useCallback(() => {
     clearAccessToken();
     setWorkspaceToken(null);
-    setAuthNotice(
-      'Google Forms সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন-ইন করুন।'
+    setWorkspaceAuthNotice(
+      'Google Forms সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সংযুক্ত করুন।'
     );
   }, []);
 
@@ -411,10 +437,16 @@ export default function App() {
             }}
             onAccessCodeRedeemed={() => loadUserCloudData(user)}
             onQuizSavedAndOpen={handleOpenQuizInEngine}
+            onQuizSavedAndExportToForms={(quiz) => {
+              setCloudQuizzes((prev) => [quiz, ...prev]);
+              setSelectedQuiz(quiz);
+              setQuizToExport(quiz);
+              setActiveTab('forms');
+            }}
             onQuizSavedToLibrary={(quiz) => {
               setCloudQuizzes((prev) => [quiz, ...prev]);
-              setSelectedQuiz((prev) => prev || quiz);
-              setQuizToExport((prev) => prev || quiz);
+              setSelectedQuiz(quiz);
+              setQuizToExport(quiz);
             }}
           />
         )}
@@ -480,14 +512,16 @@ export default function App() {
 
         {activeTab === 'forms' && (
           <GoogleFormsStudio
+            quizzes={cloudQuizzes}
             quizToExport={quizToExport}
+            onSelectQuizToExport={setQuizToExport}
             user={user}
             token={workspaceToken}
             isCheckingAuth={isCheckingAuth}
             needsAuth={Boolean(!user || !workspaceToken)}
-            isSigningIn={isLoggingIn}
-            authNotice={authNotice}
-            onSignIn={handleLogin}
+            isSigningIn={isConnectingWorkspace}
+            authNotice={workspaceAuthNotice}
+            onSignIn={handleConnectWorkspace}
             onSignOut={handleSignOut}
             onAuthExpired={handleWorkspaceAuthExpired}
             onCreateQuiz={() => setActiveTab('generator')}

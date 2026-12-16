@@ -220,6 +220,20 @@ export function computeEffectivePlan(profile: UserProfile | null): EffectivePlan
     };
   }
 
+  if (
+    profile.role === 'admin' ||
+    profile.email === 'mushfiqurrahmanadnan817@gmail.com'
+  ) {
+    return {
+      isPremium: true,
+      isExpiringSoon: false,
+      isExpired: false,
+      maxQuestions: 100,
+      daysRemaining: 365,
+      hoursRemaining: 365 * 24,
+    };
+  }
+
   const nowMs = Date.now();
   const expiryMs = profile.subscriptionExpiryAt?.getTime() ?? 0;
 
@@ -261,16 +275,27 @@ export async function ensureUserAccount(user: User): Promise<{
 }> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
+  const rawEmail =
+    user.email?.trim() ||
+    user.providerData?.find((p) => p?.email)?.email?.trim() ||
+    `${user.uid}@user.local`;
+  const safeEmail = (rawEmail.length >= 3 ? rawEmail : `${user.uid}@user.local`).slice(0, 200);
+  const safeDisplayName = (
+    user.displayName?.trim() ||
+    safeEmail.split('@')[0]?.trim() ||
+    'User'
+  ).slice(0, 120);
+
   const isBootstrappedAdmin =
-    user.email === 'mushfiqurrahmanadnan817@gmail.com' && user.emailVerified;
+    safeEmail === 'mushfiqurrahmanadnan817@gmail.com' && user.emailVerified;
 
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       const payload = {
         uid: user.uid,
-        email: (user.email || '').slice(0, 200),
-        displayName: (user.displayName || user.email?.split('@')[0] || 'User').slice(0, 120),
+        email: safeEmail,
+        displayName: safeDisplayName,
         photoURL: user.photoURL ? user.photoURL.slice(0, 500) : null,
         role: isBootstrappedAdmin ? 'admin' : 'user',
         subscriptionPlan: 'free',
@@ -293,10 +318,14 @@ export async function ensureUserAccount(user: User): Promise<{
 
     // Ensure bootstrapped admin email always carries admin role even on pre-existing docs
     if (isBootstrappedAdmin && profile.role !== 'admin') {
-      await updateDoc(ref, {
-        role: 'admin',
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(ref, {
+          role: 'admin',
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking fallback
+      }
       profile.role = 'admin';
     }
 
@@ -306,29 +335,44 @@ export async function ensureUserAccount(user: User): Promise<{
       profile.subscriptionExpiryAt &&
       profile.subscriptionExpiryAt.getTime() <= Date.now()
     ) {
-      await updateDoc(ref, {
-        subscriptionPlan: 'free',
-        subscriptionStatus: 'expired',
-        updatedAt: serverTimestamp(),
-      });
-      const updatedSnap = await getDoc(ref);
-      return {
-        profile: mapUserProfile(updatedSnap.data() || {}, user.uid),
-        justExpired: true,
-      };
+      try {
+        await updateDoc(ref, {
+          subscriptionPlan: 'free',
+          subscriptionStatus: 'expired',
+          updatedAt: serverTimestamp(),
+        });
+        const updatedSnap = await getDoc(ref);
+        return {
+          profile: mapUserProfile(updatedSnap.data() || {}, user.uid),
+          justExpired: true,
+        };
+      } catch {
+        return {
+          profile: {
+            ...profile,
+            subscriptionPlan: 'free',
+            subscriptionStatus: 'expired',
+          },
+          justExpired: true,
+        };
+      }
     }
 
-    // Keep displayName / photoURL fresh if changed
-    const latestName = (user.displayName || profile.displayName).slice(0, 120);
+    // Keep displayName / photoURL fresh if changed (non-blocking)
+    const latestName = (user.displayName?.trim() || profile.displayName || 'User').slice(0, 120);
     const latestPhoto = user.photoURL ? user.photoURL.slice(0, 500) : null;
     if (latestName !== profile.displayName || latestPhoto !== profile.photoURL) {
-      await updateDoc(ref, {
-        displayName: latestName,
-        photoURL: latestPhoto,
-        updatedAt: serverTimestamp(),
-      });
-      profile.displayName = latestName;
-      profile.photoURL = latestPhoto;
+      try {
+        await updateDoc(ref, {
+          displayName: latestName,
+          photoURL: latestPhoto,
+          updatedAt: serverTimestamp(),
+        });
+        profile.displayName = latestName;
+        profile.photoURL = latestPhoto;
+      } catch {
+        // Non-blocking if profile metadata update fails
+      }
     }
 
     return { profile, justExpired: false };

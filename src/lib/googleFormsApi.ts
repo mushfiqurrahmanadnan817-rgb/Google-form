@@ -141,7 +141,8 @@ function buildBatchUpdateRequests(options: GoogleFormCreationOptions, startIndex
         ? `${key}. ${text}`
         : text;
 
-    const correctOption = q.options.find((opt) => opt.key === q.correctKey)!;
+    const correctOption =
+      q.options.find((opt) => opt.key === q.correctKey) || q.options[0];
     const correctValue = formatOptionText(correctOption.key, correctOption.text);
 
     requests.push({
@@ -181,6 +182,51 @@ function buildBatchUpdateRequests(options: GoogleFormCreationOptions, startIndex
   return requests;
 }
 
+interface FormsBatchUpdateResponse {
+  form: {
+    formId: string;
+    responderUri: string;
+    info?: { title?: string; description?: string };
+    settings?: { quizSettings?: { isQuiz?: boolean } };
+    items?: GoogleFormSummary['items'];
+  };
+}
+
+async function executeChunkedBatchUpdates(
+  accessToken: string,
+  safeFormId: string,
+  allRequests: Record<string, unknown>[]
+): Promise<FormsBatchUpdateResponse['form']> {
+  const CHUNK_SIZE = 40;
+  let lastForm: FormsBatchUpdateResponse['form'] | null = null;
+
+  for (let i = 0; i < allRequests.length; i += CHUNK_SIZE) {
+    const chunk = allRequests.slice(i, i + CHUNK_SIZE);
+    const isLast = i + CHUNK_SIZE >= allRequests.length;
+    const batchRes = await fetch(`${FORMS_BASE_URL}/${safeFormId}:batchUpdate`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        includeFormInResponse: isLast,
+        requests: chunk,
+      }),
+    });
+
+    const data = await parseGoogleResponse<Partial<FormsBatchUpdateResponse>>(batchRes);
+    if (data.form) {
+      lastForm = data.form;
+    }
+  }
+
+  if (!lastForm) {
+    throw new Error('Google Form আপডেট রেসপন্স পাওয়া যায়নি।');
+  }
+  return lastForm;
+}
+
 export async function createGradedQuizForm(
   accessToken: string,
   options: GoogleFormCreationOptions
@@ -208,30 +254,13 @@ export async function createGradedQuizForm(
 
   const safeFormId = encodeURIComponent(created.formId.trim());
 
-  // Step 2: Populate quiz settings, description, and all graded questions via batchUpdate
-  const batchRes = await fetch(`${FORMS_BASE_URL}/${safeFormId}:batchUpdate`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      includeFormInResponse: true,
-      requests: buildBatchUpdateRequests(options, 0),
-    }),
-  });
+  // Step 2: Populate quiz settings, description, and all graded questions via chunked batchUpdate
+  const form = await executeChunkedBatchUpdates(
+    accessToken,
+    safeFormId,
+    buildBatchUpdateRequests(options, 0)
+  );
 
-  const updated = await parseGoogleResponse<{
-    form: {
-      formId: string;
-      responderUri: string;
-      info?: { title?: string; description?: string };
-      settings?: { quizSettings?: { isQuiz?: boolean } };
-      items?: GoogleFormSummary['items'];
-    };
-  }>(batchRes);
-
-  const form = updated.form;
   return {
     formId: form.formId,
     title: form.info?.title || options.title,
@@ -302,41 +331,24 @@ export async function syncQuizQuestionsToExistingForm(
     }));
 
   const requests = [...deleteRequests, ...buildBatchUpdateRequests(options, 0)];
-
-  const batchRes = await fetch(`${FORMS_BASE_URL}/${safeFormId}:batchUpdate`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      includeFormInResponse: true,
-      requests,
-    }),
-  });
-
-  const updated = await parseGoogleResponse<{
-    form: {
-      formId: string;
-      responderUri: string;
-      info?: { title?: string; description?: string };
-      settings?: { quizSettings?: { isQuiz?: boolean } };
-      items?: GoogleFormSummary['items'];
-    };
-  }>(batchRes);
+  const updatedForm = await executeChunkedBatchUpdates(
+    accessToken,
+    safeFormId,
+    requests
+  );
 
   return {
-    formId: updated.form.formId,
-    title: updated.form.info?.title || options.title,
-    description: updated.form.info?.description || options.description,
+    formId: updatedForm.formId,
+    title: updatedForm.info?.title || options.title,
+    description: updatedForm.info?.description || options.description,
     responderUri:
-      updated.form.responderUri ||
-      `https://docs.google.com/forms/d/${updated.form.formId}/viewform`,
-    editUrl: `https://docs.google.com/forms/d/${updated.form.formId}/edit`,
+      updatedForm.responderUri ||
+      `https://docs.google.com/forms/d/${updatedForm.formId}/viewform`,
+    editUrl: `https://docs.google.com/forms/d/${updatedForm.formId}/edit`,
     questionCount: options.questions.length,
-    isQuiz: Boolean(updated.form.settings?.quizSettings?.isQuiz),
+    isQuiz: Boolean(updatedForm.settings?.quizSettings?.isQuiz),
     createdAt: new Date().toISOString(),
-    items: updated.form.items,
+    items: updatedForm.items,
   };
 }
 

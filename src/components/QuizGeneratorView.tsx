@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Crown,
+  FileSpreadsheet,
   FileText,
   FileUp,
   KeyRound,
@@ -37,6 +38,7 @@ interface QuizGeneratorViewProps {
   onUpgradePlan: () => void;
   onAccessCodeRedeemed: () => Promise<void> | void;
   onQuizSavedAndOpen: (quiz: StoredQuiz) => void;
+  onQuizSavedAndExportToForms: (quiz: StoredQuiz) => void;
   onQuizSavedToLibrary: (quiz: StoredQuiz) => void;
 }
 
@@ -57,14 +59,17 @@ export const QuizGeneratorView: React.FC<QuizGeneratorViewProps> = ({
   onUpgradePlan,
   onAccessCodeRedeemed,
   onQuizSavedAndOpen,
+  onQuizSavedAndExportToForms,
   onQuizSavedToLibrary,
 }) => {
+  const maxAllowed = planInfo.maxQuestions;
+
   const [sourceText, setSourceText] = useState('');
   const [pdfName, setPdfName] = useState('');
   const [pdfBase64, setPdfBase64] = useState('');
   const [titleHint, setTitleHint] = useState('');
   const [subjectHint, setSubjectHint] = useState('');
-  const [requestedCount, setRequestedCount] = useState<number>(20);
+  const [requestedCount, setRequestedCount] = useState<number>(maxAllowed);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -81,7 +86,13 @@ export const QuizGeneratorView: React.FC<QuizGeneratorViewProps> = ({
   const [codeError, setCodeError] = useState<string | null>(null);
   const [codeSuccess, setCodeSuccess] = useState<string | null>(null);
 
-  const maxAllowed = planInfo.maxQuestions;
+  useEffect(() => {
+    setRequestedCount((prev) => {
+      if (maxAllowed > 20 && prev <= 20) return maxAllowed;
+      if (prev > maxAllowed) return maxAllowed;
+      return prev;
+    });
+  }, [maxAllowed]);
 
   useEffect(() => {
     if (!isGenerating && !isVerifying) {
@@ -149,7 +160,7 @@ export const QuizGeneratorView: React.FC<QuizGeneratorViewProps> = ({
 
     setIsGenerating(true);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 42_000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 55_000);
     try {
       const idToken = await getFirebaseIdToken();
       if (!idToken) {
@@ -330,7 +341,7 @@ export const QuizGeneratorView: React.FC<QuizGeneratorViewProps> = ({
     setDraftQuiz({ ...draftQuiz, questions: next });
   };
 
-  const handleSaveQuiz = async (openImmediately: boolean) => {
+  const handleSaveQuiz = async (action: 'exam' | 'forms' | 'library') => {
     if (!profile || !draftQuiz) return;
     setIsSaving(true);
     setErrorMsg(null);
@@ -350,8 +361,10 @@ export const QuizGeneratorView: React.FC<QuizGeneratorViewProps> = ({
       setPdfBase64('');
       setPdfName('');
       onQuizSavedToLibrary(saved);
-      if (openImmediately) {
+      if (action === 'exam') {
         onQuizSavedAndOpen(saved);
+      } else if (action === 'forms') {
+        onQuizSavedAndExportToForms(saved);
       }
     } catch (err) {
       setErrorMsg(
@@ -756,7 +769,17 @@ export const QuizGeneratorView: React.FC<QuizGeneratorViewProps> = ({
                   <button
                     type="button"
                     disabled={isSaving}
-                    onClick={() => handleSaveQuiz(true)}
+                    onClick={() => handleSaveQuiz('forms')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+                    <span>Google Form বানান</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => handleSaveQuiz('exam')}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
                     {isSaving ? (
