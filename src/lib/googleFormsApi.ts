@@ -1,4 +1,5 @@
-import { QuizQuestion, toBanglaDigits } from '../data/questions';
+import { toBanglaDigits } from '../data/questions';
+import { QuizQuestion } from '../types/quiz';
 
 export class AuthExpiredError extends Error {
   constructor(message = 'Your Google session expired. Please sign in again.') {

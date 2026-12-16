@@ -1,0 +1,500 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Permanent authenticated user profile and subscription state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional user profile avatar URL."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Account authorization role."
+        },
+        "subscriptionPlan": {
+          "type": "string",
+          "enum": ["free", "premium"],
+          "description": "Current subscription plan tier."
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["free", "pending_verification", "active", "expired"],
+          "description": "Subscription lifecycle state."
+        },
+        "subscriptionStartAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when active premium plan began."
+        },
+        "subscriptionExpiryAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when active premium plan expires (7 days from activation)."
+        },
+        "activeTransactionId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Verified bKash transaction ID associated with current or latest subscription."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last account update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "subscriptionPlan",
+        "subscriptionStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Quiz": {
+      "title": "Quiz",
+      "description": "AI-generated or saved MCQ quiz belonging to a user account.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique quiz document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase UID."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Owner email address."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Quiz title."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Detected or selected academic subject name."
+        },
+        "subjectTheme": {
+          "type": "string",
+          "enum": [
+            "computer",
+            "english",
+            "islamic_history",
+            "general_knowledge",
+            "mathematics",
+            "science",
+            "bangla",
+            "general"
+          ],
+          "description": "Subject theme identifier for dynamic Google Forms-style thumbnail."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Quiz instructions or summary."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["text", "pdf"],
+          "description": "Source input format used to create the quiz."
+        },
+        "contentHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Deterministic SHA-256 content hash for duplicate prevention."
+        },
+        "questionCount": {
+          "type": "integer",
+          "description": "Total number of MCQ questions in this quiz (max 20 free, max 100 premium)."
+        },
+        "questions": {
+          "type": "array",
+          "description": "Ordered list of MCQ question objects with 4 options, correctKey, topic, and explanation."
+        },
+        "totalAttempts": {
+          "type": "integer",
+          "description": "Count of completed exam attempts on this quiz."
+        },
+        "lastAttemptBy": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Most recent student name."
+        },
+        "lastAttemptRoll": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Most recent student roll number."
+        },
+        "lastScore": {
+          "type": "number",
+          "description": "Most recent obtained score."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Quiz creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Quiz last updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "subject",
+        "subjectTheme",
+        "sourceType",
+        "contentHash",
+        "questionCount",
+        "questions",
+        "totalAttempts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Student exam submission containing name, roll number, answers, and evaluated score.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Attempt document ID."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID."
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced quiz ID."
+        },
+        "quizTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Quiz title at time of attempt."
+        },
+        "quizSubject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Quiz subject name."
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Mandatory student name submitted before exam start."
+        },
+        "rollNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Mandatory student roll number submitted before exam start."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["timed", "practice"],
+          "description": "Exam mode selected."
+        },
+        "negativeMarking": {
+          "type": "boolean",
+          "description": "Whether -0.25 negative marking was enabled."
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of question IDs to selected option keys."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of questions."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Number of correct answers."
+        },
+        "wrongCount": {
+          "type": "integer",
+          "description": "Number of wrong answers."
+        },
+        "unansweredCount": {
+          "type": "integer",
+          "description": "Number of blank/unanswered questions."
+        },
+        "score": {
+          "type": "number",
+          "description": "Obtained marks."
+        },
+        "maxScore": {
+          "type": "integer",
+          "description": "Total possible marks."
+        },
+        "percentage": {
+          "type": "number",
+          "description": "Obtained percentage."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Time taken in seconds."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when attempt was submitted."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "quizId",
+        "quizTitle",
+        "quizSubject",
+        "studentName",
+        "rollNumber",
+        "mode",
+        "negativeMarking",
+        "answers",
+        "totalQuestions",
+        "correctCount",
+        "wrongCount",
+        "unansweredCount",
+        "score",
+        "maxScore",
+        "percentage",
+        "durationSeconds",
+        "completedAt"
+      ]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "bKash Send Money subscription verification request (50 BDT for 7 days).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Payment request ID."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Submitting user UID."
+        },
+        "userEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Submitting user email."
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Submitting user display name."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["bKash"],
+          "description": "Payment channel."
+        },
+        "paymentNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "description": "Merchant bKash number (0185401866)."
+        },
+        "amountBdt": {
+          "type": "integer",
+          "description": "Subscription fee in BDT (50)."
+        },
+        "validityDays": {
+          "type": "integer",
+          "description": "Subscription validity duration in days (7)."
+        },
+        "transactionId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "User-submitted bKash Transaction ID."
+        },
+        "senderNumber": {
+          "type": "string",
+          "maxLength": 25,
+          "description": "Optional sender bKash phone number."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Admin verification status."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional note from verifying admin."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Admin email who verified or rejected the transaction."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of admin verification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Submission timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userEmail",
+        "userName",
+        "paymentMethod",
+        "paymentNumber",
+        "amountBdt",
+        "validityDays",
+        "transactionId",
+        "status",
+        "createdAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Admin role assignment document keyed by UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "AccessRedemption": {
+      "title": "AccessRedemption",
+      "description": "Verified access code redemption record authorizing premium unlock without bKash.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accessCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "redeemedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "accessCode", "redeemedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Permanent user account profile and subscription status."
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/Quiz" },
+      "description": "User-generated MCQ quizzes with subject themes and question banks."
+    },
+    "/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Student exam attempts with mandatory name, roll number, answers, and score."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "bKash 50 BDT subscription payment verification queue."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Delegated admin authorization records."
+    },
+    "/accessRedemptions/{uid}": {
+      "schema": { "$ref": "#/entities/AccessRedemption" },
+      "description": "Verified access code redemption records for unlocking premium without bKash."
+    }
+  }
+}

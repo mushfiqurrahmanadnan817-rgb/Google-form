@@ -1,0 +1,468 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'mushfiqurrahmanadnan817@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidUserDoc(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'subscriptionPlan',
+          'subscriptionStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'subscriptionPlan',
+          'subscriptionStatus',
+          'subscriptionStartAt',
+          'subscriptionExpiryAt',
+          'activeTransactionId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['user', 'admin']
+        && data.subscriptionPlan in ['free', 'premium']
+        && data.subscriptionStatus in ['free', 'pending_verification', 'active', 'expired']
+        && (!('subscriptionStartAt' in data) || data.subscriptionStartAt == null || data.subscriptionStartAt is timestamp)
+        && (!('subscriptionExpiryAt' in data) || data.subscriptionExpiryAt == null || data.subscriptionExpiryAt is timestamp)
+        && (!('activeTransactionId' in data) || data.activeTransactionId == null || (data.activeTransactionId is string && data.activeTransactionId.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function userHasActivePremium(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return exists(userPath)
+        && get(userPath).data.subscriptionPlan == 'premium'
+        && get(userPath).data.subscriptionStatus == 'active'
+        && get(userPath).data.subscriptionExpiryAt is timestamp
+        && get(userPath).data.subscriptionExpiryAt > request.time;
+    }
+
+    function isValidQuizDoc(data, quizId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'subject',
+          'subjectTheme',
+          'sourceType',
+          'contentHash',
+          'questionCount',
+          'questions',
+          'totalAttempts',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'ownerEmail',
+          'title',
+          'subject',
+          'subjectTheme',
+          'description',
+          'sourceType',
+          'contentHash',
+          'questionCount',
+          'questions',
+          'totalAttempts',
+          'lastAttemptBy',
+          'lastAttemptRoll',
+          'lastScore',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == quizId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 200))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.subjectTheme in [
+          'computer',
+          'english',
+          'islamic_history',
+          'general_knowledge',
+          'mathematics',
+          'science',
+          'bangla',
+          'general'
+        ]
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && data.sourceType in ['text', 'pdf']
+        && data.contentHash is string && data.contentHash.size() >= 1 && data.contentHash.size() <= 128
+        && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 100
+        && data.questions is list
+        && data.questions.size() == data.questionCount
+        && data.questions.size() > 0
+        && data.questions[0] is map
+        && data.totalAttempts is int && data.totalAttempts >= 0
+        && (!('lastAttemptBy' in data) || data.lastAttemptBy == null || (data.lastAttemptBy is string && data.lastAttemptBy.size() <= 120))
+        && (!('lastAttemptRoll' in data) || data.lastAttemptRoll == null || (data.lastAttemptRoll is string && data.lastAttemptRoll.size() <= 60))
+        && (!('lastScore' in data) || data.lastScore == null || data.lastScore is number)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttemptDoc(data, attemptId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'quizId',
+          'quizTitle',
+          'quizSubject',
+          'studentName',
+          'rollNumber',
+          'mode',
+          'negativeMarking',
+          'answers',
+          'totalQuestions',
+          'correctCount',
+          'wrongCount',
+          'unansweredCount',
+          'score',
+          'maxScore',
+          'percentage',
+          'durationSeconds',
+          'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'quizId',
+          'quizTitle',
+          'quizSubject',
+          'studentName',
+          'rollNumber',
+          'mode',
+          'negativeMarking',
+          'answers',
+          'totalQuestions',
+          'correctCount',
+          'wrongCount',
+          'unansweredCount',
+          'score',
+          'maxScore',
+          'percentage',
+          'durationSeconds',
+          'completedAt'
+        ])
+        && data.id is string && data.id == attemptId && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && data.quizId is string && isValidId(data.quizId)
+        && data.quizTitle is string && data.quizTitle.size() >= 1 && data.quizTitle.size() <= 200
+        && data.quizSubject is string && data.quizSubject.size() >= 1 && data.quizSubject.size() <= 100
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.rollNumber is string && data.rollNumber.size() >= 1 && data.rollNumber.size() <= 60
+        && data.mode in ['timed', 'practice']
+        && data.negativeMarking is bool
+        && data.answers is map
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 100
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
+        && data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= data.totalQuestions
+        && data.unansweredCount is int && data.unansweredCount >= 0 && data.unansweredCount <= data.totalQuestions
+        && data.score is number && data.score >= 0 && data.score <= data.totalQuestions
+        && data.maxScore is int && data.maxScore == data.totalQuestions
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && data.durationSeconds is int && data.durationSeconds >= 0
+        && data.completedAt is timestamp;
+    }
+
+    function isValidPaymentRequestDoc(data, requestId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'userEmail',
+          'userName',
+          'paymentMethod',
+          'paymentNumber',
+          'amountBdt',
+          'validityDays',
+          'transactionId',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'userEmail',
+          'userName',
+          'paymentMethod',
+          'paymentNumber',
+          'amountBdt',
+          'validityDays',
+          'transactionId',
+          'senderNumber',
+          'status',
+          'adminNote',
+          'reviewedBy',
+          'reviewedAt',
+          'createdAt'
+        ])
+        && data.id is string && data.id == requestId && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && data.paymentMethod == 'bKash'
+        && data.paymentNumber == '0185401866'
+        && data.amountBdt == 50
+        && data.validityDays == 7
+        && data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 64 && data.transactionId.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('senderNumber' in data) || data.senderNumber == null || (data.senderNumber is string && data.senderNumber.size() <= 25))
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('adminNote' in data) || data.adminNote == null || (data.adminNote is string && data.adminNote.size() <= 300))
+        && (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 200))
+        && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserDoc(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (
+          incoming().role == 'user'
+          && incoming().subscriptionPlan == 'free'
+          && incoming().subscriptionStatus == 'free'
+          && (!('subscriptionStartAt' in incoming()) || incoming().subscriptionStartAt == null)
+          && (!('subscriptionExpiryAt' in incoming()) || incoming().subscriptionExpiryAt == null)
+          && (!('activeTransactionId' in incoming()) || incoming().activeTransactionId == null)
+        ));
+
+      allow update: if isValidId(userId)
+        && isValidUserDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && (
+              (
+                incoming().subscriptionPlan == existing().subscriptionPlan
+                && incoming().subscriptionStatus == existing().subscriptionStatus
+                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt'])
+              )
+              || (
+                existing().subscriptionPlan == 'premium'
+                && existing().subscriptionExpiryAt is timestamp
+                && existing().subscriptionExpiryAt <= request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionPlan', 'subscriptionStatus', 'updatedAt'])
+                && incoming().subscriptionPlan == 'free'
+                && incoming().subscriptionStatus == 'expired'
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'subscriptionPlan',
+                  'subscriptionStatus',
+                  'subscriptionStartAt',
+                  'subscriptionExpiryAt',
+                  'activeTransactionId',
+                  'updatedAt'
+                ])
+                && incoming().subscriptionPlan == 'premium'
+                && incoming().subscriptionStatus == 'active'
+                && incoming().subscriptionStartAt == request.time
+                && incoming().subscriptionExpiryAt is timestamp
+                && incoming().subscriptionExpiryAt > request.time
+                && incoming().activeTransactionId == 'ACCESS_CODE'
+                && getAfter(/databases/$(database)/documents/accessRedemptions/$(userId)).data.redeemedAt == request.time
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- Collection: /quizzes/{quizId} ---
+    match /quizzes/{quizId} {
+      allow get: if isValidId(quizId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid);
+
+      allow create: if isValidId(quizId)
+        && isSignedIn()
+        && isValidQuizDoc(incoming(), quizId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().totalAttempts == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().questionCount <= 20
+          || userHasActivePremium(request.auth.uid)
+          || isAdmin()
+        );
+
+      allow update: if isValidId(quizId)
+        && isSignedIn()
+        && isValidQuizDoc(incoming(), quizId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title',
+                  'subject',
+                  'subjectTheme',
+                  'description',
+                  'questions',
+                  'questionCount',
+                  'updatedAt'
+                ])
+                && (
+                  incoming().questionCount <= 20
+                  || userHasActivePremium(request.auth.uid)
+                )
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'totalAttempts',
+                  'lastAttemptBy',
+                  'lastAttemptRoll',
+                  'lastScore',
+                  'updatedAt'
+                ])
+                && incoming().totalAttempts == existing().totalAttempts + 1
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(quizId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: /quizAttempts/{attemptId} ---
+    match /quizAttempts/{attemptId} {
+      allow get: if isValidId(attemptId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isValidId(attemptId)
+        && isSignedIn()
+        && isValidAttemptDoc(incoming(), attemptId)
+        && incoming().userId == request.auth.uid
+        && incoming().completedAt == request.time
+        && exists(/databases/$(database)/documents/quizzes/$(incoming().quizId));
+
+      allow update: if isValidId(attemptId) && isAdmin() && isValidAttemptDoc(incoming(), attemptId);
+      allow delete: if isValidId(attemptId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // --- Collection: /paymentRequests/{requestId} ---
+    match /paymentRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isSignedIn()
+        && isValidPaymentRequestDoc(incoming(), requestId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+        && (!('reviewedAt' in incoming()) || incoming().reviewedAt == null)
+        && (!('adminNote' in incoming()) || incoming().adminNote == null)
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidPaymentRequestDoc(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().transactionId == existing().transactionId
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().reviewedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedBy', 'reviewedAt']);
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // --- Collection: /admins/{uid} ---
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(uid) && isAdmin();
+    }
+
+    // --- Collection: /accessRedemptions/{uid} ---
+    match /accessRedemptions/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create, update: if isValidId(uid)
+        && isOwner(uid)
+        && incoming().keys().hasAll(['userId', 'accessCode', 'redeemedAt'])
+        && incoming().keys().hasOnly(['userId', 'accessCode', 'redeemedAt'])
+        && incoming().userId == uid
+        && incoming().accessCode is string
+        && incoming().accessCode.size() >= 1
+        && incoming().accessCode.size() <= 64
+        && hashing.sha256(incoming().accessCode).toHexString().lower() == '4266fdb9a53156a03ab55c524c63624a269c11e3c64be1b00978a69ebfad96e6'
+        && incoming().redeemedAt == request.time;
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+  }
+}

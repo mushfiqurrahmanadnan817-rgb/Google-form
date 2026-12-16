@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { QUIZ_QUESTIONS, toBanglaDigits } from '../data/questions';
+import { toBanglaDigits } from '../data/questions';
 import {
   AuthExpiredError,
   createGradedQuizForm,
@@ -23,10 +23,12 @@ import {
   GoogleFormSummary,
   syncQuizQuestionsToExistingForm,
 } from '../lib/googleFormsApi';
+import { StoredQuiz } from '../types/quiz';
 import { ConfirmDialog } from './ConfirmDialog';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface GoogleFormsStudioProps {
+  quizToExport: StoredQuiz | null;
   user: User | null;
   token: string | null;
   isCheckingAuth: boolean;
@@ -36,11 +38,13 @@ interface GoogleFormsStudioProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onAuthExpired: () => void;
+  onCreateQuiz: () => void;
 }
 
 const STORAGE_KEY_PREFIX = 'cf_quiz_google_forms_v1_';
 
 export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
+  quizToExport,
   user,
   token,
   isCheckingAuth,
@@ -50,13 +54,39 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
   onSignIn,
   onSignOut,
   onAuthExpired,
+  onCreateQuiz,
 }) => {
   const [formTitle, setFormTitle] = useState(
-    'কম্পিউটার ফান্ডামেন্টালস পরীক্ষা (২০টি MCQ)'
+    quizToExport
+      ? `${quizToExport.title} (${toBanglaDigits(quizToExport.questions.length)}টি MCQ)`
+      : ''
   );
   const [formDescription, setFormDescription] = useState(
-    'বিষয়: কম্পিউটারের মৌলিক ধারণা, হার্ডওয়্যার, সফটওয়্যার, মেমোরি ও প্রজন্ম। মোট প্রশ্ন: ২০টি · প্রতিটি সঠিক উত্তরের মান নির্ধারিত।'
+    quizToExport
+      ? quizToExport.description ||
+        `বিষয়: ${quizToExport.subject} · মোট প্রশ্ন: ${toBanglaDigits(
+          quizToExport.questions.length
+        )}টি।`
+      : ''
   );
+
+  useEffect(() => {
+    if (!quizToExport) {
+      setFormTitle('');
+      setFormDescription('');
+      return;
+    }
+    setFormTitle(
+      `${quizToExport.title} (${toBanglaDigits(quizToExport.questions.length)}টি MCQ)`
+    );
+    setFormDescription(
+      quizToExport.description ||
+        `বিষয়: ${quizToExport.subject} · মোট প্রশ্ন: ${toBanglaDigits(
+          quizToExport.questions.length
+        )}টি।`
+    );
+  }, [quizToExport]);
+
   const [pointsPerQuestion, setPointsPerQuestion] = useState<number>(1);
   const [includeStudentFields, setIncludeStudentFields] = useState(true);
   const [shuffleOptions, setShuffleOptions] = useState(false);
@@ -82,7 +112,6 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
   const [isSyncing, setIsSyncing] = useState(false);
   const [confirmRemoveFormId, setConfirmRemoveFormId] = useState<string | null>(null);
 
-  // Load saved form references for this user from localStorage
   useEffect(() => {
     if (!user) {
       setSavedForms([]);
@@ -102,7 +131,7 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
         }
       }
     } catch {
-      // Ignore corrupted local cache
+      // Ignore storage errors
     }
   }, [user]);
 
@@ -170,6 +199,10 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
       onAuthExpired();
       return;
     }
+    if (!quizToExport || quizToExport.questions.length === 0) {
+      setCreateError('Google Form তৈরি করতে প্রথমে একটি কুইজ তৈরি বা নির্বাচন করুন।');
+      return;
+    }
 
     setIsCreating(true);
     setCreateError(null);
@@ -177,21 +210,22 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
 
     try {
       const created = await createGradedQuizForm(token, {
-        title:
-          formTitle.trim() || 'কম্পিউটার ফান্ডামেন্টালস পরীক্ষা (২০টি MCQ)',
+        title: formTitle.trim() || quizToExport.title,
         description: formDescription.trim(),
         pointsPerQuestion,
         includeStudentIdentityFields: includeStudentFields,
         shuffleOptions,
         includeOptionLetters,
-        questions: QUIZ_QUESTIONS,
+        questions: quizToExport.questions,
       });
 
       const next = [created, ...savedForms.filter((f) => f.formId !== created.formId)];
       persistForms(next);
       setSelectedFormId(created.formId);
       setCreateSuccessMsg(
-        'অটো-গ্রেডেড Google Form কুইজ সফলভাবে তৈরি হয়েছে!'
+        `অটো-গ্রেডেড Google Form কুইজ (${toBanglaDigits(
+          quizToExport.questions.length
+        )}টি প্রশ্ন) সফলভাবে তৈরি হয়েছে!`
       );
     } catch (err) {
       if (err instanceof AuthExpiredError) {
@@ -239,7 +273,7 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
   };
 
   const handleConfirmSyncExistingForm = async () => {
-    if (!token || !activeForm) return;
+    if (!token || !activeForm || !quizToExport) return;
     setConfirmSyncOpen(false);
     setIsSyncing(true);
     setCreateError(null);
@@ -250,14 +284,13 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
         token,
         activeForm.formId,
         {
-          title:
-            formTitle.trim() || 'কম্পিউটার ফান্ডামেন্টালস পরীক্ষা (২০টি MCQ)',
+          title: formTitle.trim() || quizToExport.title,
           description: formDescription.trim(),
           pointsPerQuestion,
           includeStudentIdentityFields: includeStudentFields,
           shuffleOptions,
           includeOptionLetters,
-          questions: QUIZ_QUESTIONS,
+          questions: quizToExport.questions,
         }
       );
 
@@ -265,7 +298,11 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
         f.formId === updated.formId ? updated : f
       );
       persistForms(next);
-      setCreateSuccessMsg('বিদ্যমান Google Form-টি ২০টি প্রশ্নসহ আপডেট করা হয়েছে।');
+      setCreateSuccessMsg(
+        `বিদ্যমান Google Form-টি ${toBanglaDigits(
+          quizToExport.questions.length
+        )}টি প্রশ্নসহ আপডেট করা হয়েছে।`
+      );
       await fetchResponsesForForm(updated.formId);
     } catch (err) {
       if (err instanceof AuthExpiredError) {
@@ -326,17 +363,17 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
         </h1>
         <p className="mt-2 text-base leading-relaxed text-slate-600">
           আপনার Google অ্যাকাউন্ট দিয়ে সাইন-ইন করলে সরাসরি{' '}
-          <strong className="text-slate-900">Google Forms</strong>-এ ২০টি
-          কম্পিউটার ফান্ডামেন্টালস MCQ প্রশ্ন স্বয়ংক্রিয়ভাবে অটো-গ্রেডেড কুইজ হিসেবে
-          তৈরি করতে পারবেন এবং শিক্ষার্থীদের জমা দেওয়া লাইভ রেসপন্স ও নম্বর দেখতে
-          পারবেন।
+          <strong className="text-slate-900">Google Forms</strong>-এ{' '}
+          {quizToExport ? (
+            <>
+              <strong>{quizToExport.title}</strong> (
+              {toBanglaDigits(quizToExport.questions.length)}টি প্রশ্ন){' '}
+            </>
+          ) : (
+            'আপনার কুইজগুলো '
+          )}
+          অটো-গ্রেডেড কুইজ হিসেবে তৈরি করতে এবং লাইভ রেসপন্স দেখতে পারবেন।
         </p>
-
-        <ul className="mt-6 space-y-2.5 border-t border-slate-100 pt-5 text-sm text-slate-700">
-          <li>১. এক ক্লিকে ২০টি MCQ প্রশ্ন, সঠিক উত্তর ও বাংলা ব্যাখ্যাসহ কুইজ তৈরি</li>
-          <li>২. শিক্ষার্থীদের জন্য শেয়ারযোগ্য Google Form পরীক্ষার লিংক</li>
-          <li>৩. পরীক্ষার্থীদের জমা দেওয়া লাইভ উত্তর ও প্রাপ্ত নম্বর পর্যালোচনা</li>
-        </ul>
 
         {authNotice && (
           <div className="mt-5 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50/70 p-3.5 text-sm text-red-800">
@@ -373,7 +410,6 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Connected Account Strip */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-6 py-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-sky-50 text-sky-700 font-display font-bold">
@@ -384,7 +420,12 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
               {user?.displayName || 'Google Workspace Account'}
             </div>
             <div className="text-xs text-slate-500">
-              {user?.email} · Google Forms সংযুক্ত
+              {user?.email}
+              {quizToExport
+                ? ` · নির্বাচিত কুইজ: ${quizToExport.title} (${toBanglaDigits(
+                    quizToExport.questions.length
+                  )}টি প্রশ্ন)`
+                : ' · এখনো কোনো কুইজ নির্বাচিত নয়'}
             </div>
           </div>
         </div>
@@ -400,7 +441,6 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
       </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
-        {/* Left: Quiz Exporter Form Builder */}
         <section className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6">
           <div className="flex items-center gap-2.5">
             <FilePlus2 className="h-5 w-5 text-sky-600" aria-hidden="true" />
@@ -408,9 +448,26 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
               নতুন Google Forms কুইজ তৈরি
             </h2>
           </div>
+          {!quizToExport ? (
+            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/60 p-4 text-xs leading-relaxed text-slate-600 space-y-3">
+              <p>
+                Google Form তৈরি করার জন্য প্রথমে আপনার একটি AI কুইজ তৈরি বা
+                ড্যাশবোর্ড থেকে নির্বাচন করুন।
+              </p>
+              <button
+                type="button"
+                onClick={onCreateQuiz}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700"
+              >
+                <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>AI কুইজ তৈরি করুন</span>
+              </button>
+            </div>
+          ) : (
+          <>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            ২০টি প্রশ্ন, সঠিক উত্তর (Answer Key) এবং বাংলা ব্যাখ্যাসহ সরাসরি আপনার
-            Google ড্রাইভে অটো-গ্রেডেড কুইজ তৈরি হবে।
+            নির্বাচিত কুইজের {toBanglaDigits(quizToExport.questions.length)}টি প্রশ্ন,
+            সঠিক উত্তর এবং ব্যাখ্যাসহ অটো-গ্রেডেড Google Form তৈরি হবে।
           </p>
 
           <form onSubmit={handleCreateGoogleForm} className="mt-5 space-y-4">
@@ -535,8 +592,9 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
               )}
             </button>
           </form>
+          </>
+          )}
 
-          {/* Load Existing Form by ID or URL */}
           <div className="mt-6 border-t border-slate-100 pt-5">
             <h3 className="text-xs font-semibold text-slate-700">
               বিদ্যমান Google Form যুক্ত করুন (ID বা URL)
@@ -563,7 +621,6 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
           </div>
         </section>
 
-        {/* Right: Active Form Inspector & Live Responses */}
         <section className="lg:col-span-7 space-y-6">
           {savedForms.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
@@ -575,21 +632,16 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
                 এখনো কোনো Google Form সংযুক্ত নেই
               </h2>
               <p className="mt-1.5 max-w-md mx-auto text-sm text-slate-500">
-                বাম পাশের ফর্ম থেকে এক ক্লিকে নতুন ২০ প্রশ্নের অটো-গ্রেডেড Google
-                Forms কুইজ তৈরি করুন অথবা বিদ্যমান কোনো Form ID যুক্ত করে
-                রেসপন্স দেখুন।
+                বাম পাশের ফর্ম থেকে এক ক্লিকে নির্বাচিত কুইজের অটো-গ্রেডেড Google
+                Forms কুইজ তৈরি করুন অথবা বিদ্যমান Form ID যুক্ত করুন।
               </p>
             </div>
           ) : (
             <>
-              {/* Saved Forms Selector */}
               <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs font-semibold text-slate-500">
-                    সংযুক্ত Google Forms ({toBanglaDigits(savedForms.length)})
-                  </span>
+                <div className="text-xs font-semibold text-slate-500">
+                  সংযুক্ত Google Forms ({toBanglaDigits(savedForms.length)})
                 </div>
-
                 <div className="mt-3 flex flex-wrap gap-2">
                   {savedForms.map((f) => (
                     <button
@@ -610,7 +662,6 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
 
               {activeForm && (
                 <>
-                  {/* Active Form Details & Share Links */}
                   <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div>
@@ -640,7 +691,6 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
                       </button>
                     </div>
 
-                    {/* Responder URL Box */}
                     <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
                       <div className="text-xs font-semibold text-slate-600">
                         শিক্ষার্থীদের পরীক্ষার লিংক (Responder Link)
@@ -701,22 +751,25 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </a>
 
-                      <button
-                        type="button"
-                        disabled={isSyncing}
-                        onClick={() => setConfirmSyncOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                        <span>২০টি প্রশ্ন পুনরায় সিঙ্ক করুন</span>
-                      </button>
+                      {quizToExport && (
+                        <button
+                          type="button"
+                          disabled={isSyncing}
+                          onClick={() => setConfirmSyncOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {toBanglaDigits(quizToExport.questions.length)}টি প্রশ্ন সিঙ্ক করুন
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* Live Responses Panel */}
                   <div className="rounded-xl border border-slate-200 bg-white p-6">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                       <div>
@@ -746,7 +799,6 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
 
                     {isLoadingResponses ? (
                       <div className="mt-5 space-y-3">
-                        <div className="h-12 animate-pulse rounded-lg bg-slate-100" />
                         <div className="h-12 animate-pulse rounded-lg bg-slate-100" />
                         <div className="h-12 animate-pulse rounded-lg bg-slate-100" />
                       </div>
@@ -855,9 +907,11 @@ export const GoogleFormsStudio: React.FC<GoogleFormsStudioProps> = ({
       </div>
 
       <ConfirmDialog
-        open={confirmSyncOpen}
+        open={confirmSyncOpen && Boolean(quizToExport)}
         title="বিদ্যমান Google Form আপডেট করবেন?"
-        description={`"${activeForm?.title || ''}" ফর্মটির বর্তমান সব প্রশ্ন মুছে নতুন করে ২০টি কম্পিউটার ফান্ডামেন্টালস প্রশ্ন, সঠিক উত্তর ও বাংলা ব্যাখ্যা সেট করা হবে।`}
+        description={`"${activeForm?.title || ''}" ফর্মটির বর্তমান সব প্রশ্ন মুছে "${
+          quizToExport?.title || ''
+        }"-এর ${toBanglaDigits(quizToExport?.questions.length ?? 0)}টি প্রশ্ন সেট করা হবে।`}
         confirmLabel="হ্যাঁ, আপডেট করুন"
         onConfirm={handleConfirmSyncExistingForm}
         onCancel={() => setConfirmSyncOpen(false)}

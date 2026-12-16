@@ -1,16 +1,46 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, Printer, Search } from 'lucide-react';
-import { QUIZ_QUESTIONS, QUIZ_TOPICS, toBanglaDigits } from '../data/questions';
+import {
+  BookOpen,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  FolderOpen,
+  Printer,
+  Search,
+} from 'lucide-react';
+import { toBanglaDigits } from '../data/questions';
+import { StoredQuiz } from '../types/quiz';
 
-export const QuestionBankView: React.FC = () => {
+interface QuestionBankViewProps {
+  activeQuiz: StoredQuiz | null;
+  onCreateQuiz: () => void;
+  onOpenDashboard: () => void;
+}
+
+export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
+  activeQuiz,
+  onCreateQuiz,
+  onOpenDashboard,
+}) => {
   const [selectedTopic, setSelectedTopic] = useState<string>('সব বিষয়');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllAnswers, setShowAllAnswers] = useState(true);
   const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
 
+  const topics = useMemo(() => {
+    if (!activeQuiz) return ['সব বিষয়'];
+    const set = new Set<string>(['সব বিষয়']);
+    for (const q of activeQuiz.questions) {
+      if (q.topic) set.add(q.topic);
+    }
+    return Array.from(set);
+  }, [activeQuiz]);
+
   const filteredQuestions = useMemo(() => {
+    if (!activeQuiz) return [];
     const query = searchQuery.trim().toLowerCase();
-    return QUIZ_QUESTIONS.filter((q) => {
+    return activeQuiz.questions.filter((q) => {
       const topicMatch =
         selectedTopic === 'সব বিষয়' || q.topic === selectedTopic;
       if (!topicMatch) return false;
@@ -22,22 +52,60 @@ export const QuestionBankView: React.FC = () => {
       const inTopic = q.topic.toLowerCase().includes(query);
       return inQuestion || inOptions || inTopic;
     });
-  }, [searchQuery, selectedTopic]);
+  }, [activeQuiz, searchQuery, selectedTopic]);
 
   const toggleSingleReveal = (id: number) => {
     setRevealedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  if (!activeQuiz) {
+    return (
+      <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-8 sm:p-12 text-center">
+        <BookOpen className="mx-auto h-10 w-10 text-slate-300" aria-hidden="true" />
+        <h1 className="mt-4 font-display text-2xl font-bold text-slate-900">
+          প্রশ্নব্যাংক দেখার জন্য কোনো কুইজ নির্বাচিত নেই
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-slate-600">
+          পূর্বের নির্ধারিত ২০টি প্রশ্ন মুছে ফেলা হয়েছে। এখন আপনার যেকোনো পাঠ্য, প্রশ্ন
+          বা PDF দিয়ে নতুন AI কুইজ তৈরি করুন অথবা ড্যাশবোর্ড থেকে একটি কুইজ নির্বাচন
+          করুন।
+        </p>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={onCreateQuiz}
+            className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-sky-700"
+          >
+            <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+            <span>নতুন AI কুইজ তৈরি করুন</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenDashboard}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <FolderOpen className="h-4 w-4" aria-hidden="true" />
+            <span>আমার কুইজ লাইব্রেরি</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="font-display text-2xl font-bold text-slate-900">
-              প্রশ্নব্যাংক ও পরীক্ষার প্রস্তুতি
+            <div className="text-xs font-semibold text-sky-700">
+              {activeQuiz.subject}
+            </div>
+            <h1 className="mt-1 font-display text-2xl font-bold text-slate-900">
+              {activeQuiz.title} — প্রশ্নব্যাংক
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              মোট ২০টি প্রশ্ন · প্রতিটি প্রশ্নের সঠিক উত্তর ও সহজ বাংলা ব্যাখ্যা
+              মোট {toBanglaDigits(activeQuiz.questions.length)}টি প্রশ্ন · প্রতিটি
+              প্রশ্নের সঠিক উত্তর ও ব্যাখ্যা
             </p>
           </div>
 
@@ -73,7 +141,7 @@ export const QuestionBankView: React.FC = () => {
         {/* Filter & Search Toolbar */}
         <div className="no-print mt-6 flex flex-col gap-4 border-t border-slate-100 pt-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {QUIZ_TOPICS.map((topic) => (
+            {topics.map((topic) => (
               <button
                 key={topic}
                 type="button"
