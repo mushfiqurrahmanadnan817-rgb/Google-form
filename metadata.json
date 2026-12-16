@@ -1,0 +1,8 @@
+{
+  "name": "Computer Fundamentals Quiz",
+  "description": "Exam-ready Bengali Computer Fundamentals MCQ quiz portal with timed exam mode, answer explanations, OMR navigator, and Google Forms quiz export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
